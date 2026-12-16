@@ -65,6 +65,18 @@ const char *iboard[] = {
   // "1|..........|",
   // "2|..........|",
   // 0,
+  " |1233314201|",
+  "7|..........|",
+  "0|..........|",
+  "0|..........|",
+  "2|..........|",
+  "5|l.........|",
+  "1|..........|",
+  "2|..........|",
+  "1|..........|",
+  "0|..........|",
+  "2|.....s....|",
+  0,
 };
 
 const char ps_preamble[] =
@@ -89,6 +101,16 @@ R"(%!PS-Adobe
  3 -1 roll % string left_x y
  moveto % string
  linespace 2 div linespace fsize .8 mul sub 2 div rmoveto
+ show
+} def
+% smallstring goes at the top left
+/smallstring { % i j string
+ /fsize 14 def
+ /Times-Roman findfont fsize scalefont setfont
+ 3 1 roll % string x y
+ to_coord
+ moveto % string
+ linespace .1 mul linespace .7 mul rmoveto
  show
 } def
 /submarine { % c r
