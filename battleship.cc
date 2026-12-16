@@ -103,16 +103,6 @@ R"(%!PS-Adobe
  linespace 2 div linespace fsize .8 mul sub 2 div rmoveto
  show
 } def
-% smallstring goes at the top left
-/smallstring { % i j string
- /fsize 14 def
- /Times-Roman findfont fsize scalefont setfont
- 3 1 roll % string x y
- to_coord
- moveto % string
- linespace .1 mul linespace .7 mul rmoveto
- show
-} def
 /submarine { % c r
  newpath to_coord
  linespace 2 div add
