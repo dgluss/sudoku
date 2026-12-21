@@ -72,8 +72,8 @@ public:
     while (loc < MAXMASK) masks[loc++] = MAXMASK - 1;  // that has maximal count
     sort(begin(masks), end(masks), compareByOneCount);
   }
-  const int* get_masks() {
-    return masks;
+  const int get_mask(int n) {
+    return masks[n];
   }
   int num_masks() {
     return n_masks;
@@ -158,11 +158,14 @@ struct cell {
       for (int v = 1; v <= SIZE; ++v) {
         value_set.insert(v);
       }
+      value = 0;
     }
     set_mask();
   }
 
   int get_value() const {
+    if (value)
+      return value;
     if (value_set.size() != 1)
       return 0;
     return *value_set.begin();
@@ -174,6 +177,10 @@ struct cell {
 
   bool can_have(int val) const {
     return value_set.find(val) != value_set.end();
+  }
+
+  int npossibilities() const {
+    return value_set.size();
   }
 };
 
@@ -1690,6 +1697,19 @@ iboard boards[] = {
       {1,2,0, 0,0,7, 0,0,4},
       {3,0,0, 0,0,4, 9,2,0},
       {0,0,0, 0,2,0, 0,8,0}}
+  },{"612 ****",
+     (int[SIZE][SIZE])
+     {{0,7,2, 0,5,6, 0,0,3},
+      {5,0,0, 3,8,0, 0,0,0},
+      {0,0,3, 0,2,0, 5,0,0},
+
+      {7,2,9, 0,3,0, 1,8,0},
+      {0,4,0, 2,1,9, 3,5,7},
+      {3,1,5, 0,7,8, 2,0,9},
+
+      {0,0,4, 0,9,3, 6,0,0},
+      {9,3,0, 0,6,2, 0,0,5},
+      {2,0,0, 8,4,0, 9,3,1}}
   }};
               
 //iboard boards[] = {
@@ -1798,7 +1818,7 @@ iboard boards[] = {
 board_t board;  // this is the global board that I shouldn't have.
 
 void clear_lists(const string& name, board_t& board, int row, int col) {
-  int v = board[row][col].get_value();
+  int v = board[row][col].value;
   if (v < 1)
     return;
   for (int r = 0; r < SIZE; ++r) {
@@ -1808,16 +1828,20 @@ void clear_lists(const string& name, board_t& board, int row, int col) {
       int n = board[r][c].value_set.size();
       if (r == row || c == col) {
         board[r][c].value_set.erase(v);
+        if (board[r][c].npossibilities() == 1)
+          board[r][c].set_value(board[r][c].get_value());
       } else {
         if (r/3 == row/3 && c/3 == col/3)
           board[r][c].value_set.erase(v);
+        if (board[r][c].npossibilities() == 1)
+          board[r][c].set_value(board[r][c].get_value());
       }
       if (n > 1 && board[r][c].value_set.size() == 1) {
         char buf[20];
         sprintf(buf, "{%d,%d}", r+1, c+1);
         maybe_log("found %d in {%d,%d} by clear_lists(%s)\n",
                   buf,
-                  board[r][c].get_value(),
+                  board[r][c].value,
                   r+1, c+1,
                   name.c_str());
       }
@@ -1826,7 +1850,14 @@ void clear_lists(const string& name, board_t& board, int row, int col) {
 }  
 iboard altcolor("color");
 int maxmoves = -1;
-void printboard(const char* filename, bool use_value_directly = false);
+void printboard(const char* filename,
+                bool use_value_directly = false,
+                bool debug_print = false);
+
+void printboarddebug(const char* filename) {
+  printboard(filename, true, true);
+}
+
 void printdata(const string& filename,
                const string& title,
                const board_t& b);
@@ -1854,6 +1885,9 @@ struct Collection {
     }
     set<int>& value_set() const {
       return board[r][c].value_set;
+    }
+    int npossibilities() const {
+      return board[r][c].npossibilities();
     }
     void set_mask() const {
       board[r][c].set_mask();
@@ -1926,11 +1960,14 @@ struct Collection {
     a_b->name = string("(") + name + "\\" + other.name + ")";
   }
 
-  // true if only cells with at least min_list_size were selected
+  // make a collection from our cells according to the supplied mask.
+  // Returns true only if cells with at least 2 possibilities were selected.
   bool Mask(int mask, Collection* result) {
     result->cells.clear();
     for (const auto cell : cells) {
       if (mask & 1) {
+        if (cell.npossibilities() < 2)
+          return false;
         result->cells.insert(cell);
       }
       mask >>= 1;
@@ -2174,7 +2211,7 @@ void blockScollection(int block, Collection* c) {
 // in that collection.
 void collection_to_set(const Collection& c, set<int>* s) {
   for (const auto& ccell : c.cells) {
-    auto v = board[ccell.r][ccell.c].get_value();
+    auto v = board[ccell.r][ccell.c].value;
     if (v > 0)
       s->insert(v);
   }
@@ -2228,7 +2265,7 @@ void blockset(int a, int b, set<int>* s) {
 // How many entries would work in this cell?
 int possibilities(int r, int c, set<int>* result) {
   set<int> s;
-  auto v = board[r][c].get_value();
+  auto v = board[r][c].value;
   if (v > 0) {
     result->insert(v);
     return 1;
@@ -2248,15 +2285,19 @@ int possibilities(int r, int c, set<int>* result) {
   return n;
 }
 
-void set_lists() {
+bool set_lists() {
+  bool changed = false;
   for (int r = 0;r < SIZE;++r) {
     for (int c = 0;c < SIZE; ++c) {
-      if (board[r][c].value_set.size() != 1)
+      set<int> old = board[r][c].value_set;
+      if (board[r][c].value < 1)
         board[r][c].value_set.clear();
       possibilities(r, c, &board[r][c].value_set);
+      changed |= (old != board[r][c].value_set);
       board[r][c].set_mask();
     }
   }
+  return changed;
 }
 
 void reduce_lists() {
@@ -2312,7 +2353,7 @@ int eliminate(int r, int c) {
 // The candidate is a value in this row.
 bool rowhas(int cand, int row) {
   for (int col = 0; col < SIZE; ++col) {
-    if (board[row][col].get_value() == cand) return true;
+    if (board[row][col].value == cand) return true;
   }
   return false;
 }
@@ -2320,7 +2361,7 @@ bool rowhas(int cand, int row) {
 // The candidate is a value in this column.
 bool colhas(int cand, int col) {
   for (int row = 0; row < SIZE; ++row) {
-    if (board[row][col].get_value() == cand) return true;
+    if (board[row][col].value == cand) return true;
   }
   return false;
 }
@@ -2339,12 +2380,14 @@ set<string> done_progress;
 
 bool mayberemove(const string& name, const string& stepname,
                  const Collection::ccell& thecell, int val) {
-  if (!thecell.can_have(val)) {
+  if (!thecell.can_have(val)) {  // after this, we know that val is in the list.
     return false;
   }
-  if (thecell.value_set().size() < 2) {
-    printf("OMG!\n");
-    return false;
+  if (thecell.value_set().size() < 2) {  // val was the only possibility.
+    string cl;
+    thecell.loc(&cl);
+    printf("OMG! I'm trying to remove the sole value %d in %s from %s\n",
+           val, name.c_str(), cl.c_str());
   }
   if (maxmoves == 0) return false;
   else if (maxmoves > 0) --maxmoves;
@@ -2354,10 +2397,12 @@ bool mayberemove(const string& name, const string& stepname,
             val, loc.c_str(), name.c_str());
   thecell.value_set().erase(val);
   if (thecell.value_set().size() == 1) {
+    int newval = *board[thecell.r][thecell.c].value_set.begin();
     maybe_log("found %d in %s because it's all that's left\n",
               loc.c_str(),
-              *board[thecell.r][thecell.c].value_set.begin(),
+              newval,
               loc.c_str());
+    board[thecell.r][thecell.c].set_value(newval);
   }
   thecell.set_mask();
   return true;
@@ -2370,39 +2415,51 @@ bool mayberemove(const string& name, const string& stepname,
 // lists couldn't have 1 or 2 or 3. Also, 12, 23, 13, which didn't work
 // but now it does.
 // Side effect: sets the value for cells that now have list size 1.
+// We exclude cells with only one value because that's already covered
+// by exclusion.
 bool trynakedcells(GetCollection& g) {
   bool retval = false;
   Collection col;
   for (int r = 0; r < SIZE; ++r) {
     g.New(r, &col);
-    // print_collection(col, "collection: ");
+    // print_collection(col, "collection: "); // debug
     for (int i = 0; i < ordered_min_two_masks->num_masks();++i) {
       Collection mycol;
       mycol.name = "nakedcells";
-      if (!col.Mask(ordered_min_two_masks->get_masks()[i], &mycol)) {
+      if (!col.Mask(ordered_min_two_masks->get_mask(i), &mycol)) {
         continue;
       }
-      // print_collection(mycol, "mycol: ");
+      // print_collection(mycol, "mycol: "); // debug
       Collection othercells;
       col.Subtract(mycol, &othercells);
-      // print_collection(othercells, "othercells: ");
+      bool singletons = true;
+      for (auto& othercell : othercells.cells) {
+        if (othercell.npossibilities() > 1) {
+          singletons = false;
+          break;
+        }
+      }
+      if (singletons) {
+        continue;
+      }
+      // print_collection(othercells, "othercells: "); // debug
       ostringstream s;
       s << "nakedcells from: " << mycol.locs() << " [";
       set<int> values;
       mycol.GetValues(&values);
-      // we know there's at least one
+      if (values.size() > mycol.cells.size()) {
+        continue;
+      }
       auto ip = values.begin();
       s << *ip;
       for (++ip; ip != values.end(); ++ip) {
         s << "," << *ip;
       }
       s << "]";
-      if (values.size() > mycol.cells.size())
-        continue;
-      for (auto& mycell : othercells.cells) {
+      for (auto& othercell : othercells.cells) {
         for (auto candidate : values) {
           retval |= mayberemove(s.str().c_str(), "nakedcells",
-                                mycell, candidate);
+                                othercell, candidate);
         }
       } 
       // if (did_something) {
@@ -2433,34 +2490,34 @@ bool tryonenakedcells() {
 // 2 different values, then there can't be any other values in those cells.
 bool tryhiddencells(GetCollection& g) {
   bool retval = false;
-  Collection col;
+  Collection collection;
   // A set of values must be a subset of one of the 9 cells, so we
   // don't need to try all subsets of 9 values (512 things to try).
   for (int r = 0; r < SIZE; ++r) {
-    g.New(r, &col);
+    g.New(r, &collection);
     set<int> triedmasks;
-    for (const auto& cell1 : col.cells) {
+    for (const auto& cell1 : collection.cells) {
       vector<set<int>> subsets;
       allsubsets(cell1.value_set(), &subsets);
-      for (const auto& s : subsets) {
-        if (s.size() < 2) {
+      for (const auto& subset : subsets) {
+        if (subset.size() < 2) {
           continue;
         }
-        int mask = mask_from_set(s);
+        int mask = mask_from_set(subset);
         if (triedmasks.find(mask) != triedmasks.end()) {
           continue;
         }
         triedmasks.insert(mask);
         int cell_ct = 0;
-        for (const auto& cell : col.cells) {
+        for (const auto& cell : collection.cells) {
           // If the mask of this cell includes some of our mask,
           // then count it.
           if ((cell.mask() & mask) != 0)
             ++cell_ct;
         }
-        if (cell_ct == s.size()) {
+        if (cell_ct == subset.size()) {
           // Now, the question is if we can trim any of these cell's lists.
-          for (const auto& cell : col.cells) {
+          for (const auto& cell : collection.cells) {
             if ((cell.mask() & mask) == 0)
               continue;
             // If the mask of this cell extends beyond our mask,
@@ -2836,7 +2893,7 @@ bool blockhas(int cand, int a, int b) {
   b /= 3;
   for (int row = 0; row < 3; ++row) {
     for (int col = 0; col < 3; ++col) {
-      if (board[3*a + row][3*b + col].get_value() == cand)
+      if (board[3*a + row][3*b + col].value == cand)
         return true;
     }
   }
@@ -2917,7 +2974,9 @@ heavyspace 0 gt
 } if
 )";
 
-void printboard(const char* filename, bool use_value_directly) {
+void printboard(const char* filename,
+                bool use_value_directly,
+                bool debug_print) {
   for (int r = 0;r < SIZE;++r) {
     if (!(r%3))
       fputs("-------------------------------\n", stdout);
@@ -2960,7 +3019,8 @@ void printboard(const char* filename, bool use_value_directly) {
 	    fprintf(f, "0 1 0 setrgbcolor\n");
 	  fprintf(f, "%d %d (%d) bigstring\n", c+1, r+1, value);
 	  fprintf(f, "grestore\n");
-	} else {
+	}
+        if (debug_print || value < 1) {
           if (board[r][c].value_set.size() < SIZE-1) {
             if (interior_possibilities) {
               for (auto d : board[r][c].value_set) {
@@ -3067,7 +3127,7 @@ void printdata(const string& filename, const string& title, const board_t& b) {
       if (col % 3 == 0) {
         s << " ";
       }
-      s << " " << b[row][col].get_value();
+      s << " " << b[row][col].value;
     }
     if (row%3 == 2) {
       s << endl;
@@ -3080,7 +3140,7 @@ void printthonky(const string& filename, const board_t& b) {
   ofstream s(filename); 
   for (int row = 0;row < SIZE; ++row) {
     for (int col = 0;col < SIZE; ++col) {
-      int v = b[row][col].get_value();
+      int v = b[row][col].value;
       s << (char)(v == 0 ? '.' : '0'+v);
     }
   }
@@ -3130,7 +3190,7 @@ string exclude(int cand, int r, int c) {
   bool hit = true;
   for (int row = 0;row < SIZE; ++row) {
     if (row == r) continue;
-    if (board[row][c].get_value()) continue;
+    if (board[row][c].value) continue;
     if (!(rowhas(cand, row) || blockhas(cand,row,c))) {
       hit = false;
       break;
@@ -3141,7 +3201,7 @@ string exclude(int cand, int r, int c) {
   hit = true;
   for (int col = 0;col < SIZE; ++col) {
     if (col == c) continue;
-    if (board[r][col].get_value()) continue;
+    if (board[r][col].value) continue;
     if (!(colhas(cand, col) || blockhas(cand,r,col))) {
       hit = false;
       break;
@@ -3154,7 +3214,7 @@ string exclude(int cand, int r, int c) {
       int row = blockrow + 3*(r/3);
       int col = blockcol + 3*(c/3);
       if (row == r && col == c) continue;
-      if (board[row][col].get_value()) continue;
+      if (board[row][col].value) continue;
       if (!(rowhas(cand, row) || colhas(cand, col))) {
 	return "";
       }
@@ -3181,7 +3241,7 @@ int makebasicmoves(int* pMaxmoves) {
     found = false;
     for (int r = 0;r < SIZE;++r) {
       for (int c = 0;c < SIZE; ++c) {
-	if (board[r][c].get_value() > 0) {
+	if (board[r][c].value > 0) {
           clear_lists("elimination", board, r, c);
           continue;
         }
@@ -3190,7 +3250,7 @@ int makebasicmoves(int* pMaxmoves) {
 	    maybe_log("Problem impossible (%d,%d)\n", "", r+1, c+1);
             maybe_log("%d moves\n", "", mademoves);
             // set_lists();
-            printboard("sudokuboardfailure.ps");
+            printboarddebug("sudokuboardfailure.ps");
             return(-1);
 	  } else {
 	    board[r][c].maybe_set_value(e);
@@ -3207,7 +3267,7 @@ int makebasicmoves(int* pMaxmoves) {
     if (found) continue;
     for (int r = 0;r < SIZE;++r) {
       for (int c = 0;c < SIZE; ++c) {
-	if (board[r][c].get_value() > 0) continue;
+	if (board[r][c].value > 0) continue;
 	for (int e = 1;e <= 9;++e) {
 	  string what = exclude(e, r, c);
 	  if (!what.empty()) {
@@ -3245,6 +3305,7 @@ struct Progress {
 };
 
 void print_progress(const char* name) {
+  printf("PROGRESS %s\n", name);
   Progress* p = nullptr;
   for (auto& q : prog) {
     if (!strcmp(name, q.name)) {
@@ -3262,10 +3323,10 @@ void print_progress(const char* name) {
 }
 
 void initboarddata(const iboard& b) {
-  for (int i = 0 ; i < SIZE; ++i) {
-    for (int j = 0 ; j < SIZE; ++j) {
-      board[i][j].set_value(b.data[i][j]);
-      altcolor.data[i][j] = 0;
+  for (int r = 0 ; r < SIZE; ++r) {
+    for (int c = 0 ; c < SIZE; ++c) {
+      board[r][c].set_value(b.data[r][c]);
+      altcolor.data[r][c] = 0;
     }
   }
   title = b.name;
@@ -3283,6 +3344,11 @@ bool solve_board() {
       changed = true;
       continue;
     }
+    changed = tryonehiddencells();
+    if (changed) {
+      print_progress("hiddencells");
+      continue;
+    }
     changed = tryonepointing();
     if (changed) {
       print_progress("pointing");
@@ -3291,11 +3357,6 @@ bool solve_board() {
     changed = tryonenakedcells();
     if (changed) {
       print_progress("nakedcells");
-      continue;
-    }
-    changed = tryonehiddencells();
-    if (changed) {
-      print_progress("hiddencells");
       continue;
     }
     changed = tryonexwing();
@@ -3465,9 +3526,9 @@ main(int nargs, char* const* args) {
     printboard("sudokuboard.ps", true);
     exit(0);
   }
-  set_lists();
+  while (set_lists());
   if (initprint) {
-    printboard("sudokuboard.ps");
+    printboard("sudokuboard.ps", true);
     exit(0);
   }
   if (!nosolve) solve_board();
