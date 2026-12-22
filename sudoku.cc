@@ -52,6 +52,20 @@ int mask_from_set(const set<int>& the_set) {
   }
   return m;
 }
+void set_from_mask(int mask, set<int>* the_set) {
+  assert(mask >= 0);
+
+  the_set->clear();
+  int shift = 1;
+
+  while (mask != 0) {
+    if (mask & 1) {
+      the_set->insert(shift);
+    }
+    mask >>= 1;
+    ++shift;
+  }
+}
 
 class Ordered_Min_Two_Masks {
   // We want to try algorithms involving all possible masks in the order
@@ -161,6 +175,11 @@ struct cell {
       value = 0;
     }
     set_mask();
+  }
+
+  void set_value_set_from_mask(int mask) {
+    set_from_mask(mask, &value_set);
+    this->mask = mask; //foofoo
   }
 
   int get_value() const {
@@ -2522,10 +2541,11 @@ bool tryhiddencells(GetCollection& g) {
               continue;
             // If the mask of this cell extends beyond our mask,
             // then remove those parts.
-            if ((cell.mask() & !mask) != 0) {
-              // set_lists();
-              printf("AHA! Hiddencells!\n");
-              exit(1);
+            if ((cell.mask() & ~mask) != 0) {
+              int new_cell_mask = cell.mask();
+              new_cell_mask &= mask;
+              board[cell.r][cell.c].set_value_set_from_mask(new_cell_mask);
+              retval = true;
             }
           }
         }
@@ -3344,11 +3364,6 @@ bool solve_board() {
       changed = true;
       continue;
     }
-    changed = tryonehiddencells();
-    if (changed) {
-      print_progress("hiddencells");
-      continue;
-    }
     changed = tryonepointing();
     if (changed) {
       print_progress("pointing");
@@ -3357,6 +3372,11 @@ bool solve_board() {
     changed = tryonenakedcells();
     if (changed) {
       print_progress("nakedcells");
+      continue;
+    }
+    changed = tryonehiddencells();
+    if (changed) {
+      print_progress("hiddencells");
       continue;
     }
     changed = tryonexwing();
